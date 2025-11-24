@@ -30,7 +30,6 @@ jobs:
 
       - name: Create archive
         run: |
-          cd notes
           tar -czf ./forms.tar.gz .
 
       # ---------------------------------------------------------
