@@ -4,52 +4,72 @@ on:
   push:
     branches: [main]
 
+# Ajoutez ces permissions spécifiques
 permissions:
   contents: write
+  actions: read
+  checks: read
 
 jobs:
   release:
+    # Only trigger when commit message contains --release
     if: contains(github.event.head_commit.message, '--release')
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      # ---------------------------------------------------------
+      # Checkout code 
+      # ---------------------------------------------------------
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          sudo apt update
-          sudo apt install -y libxml2-utils
-
-      - name: Extract version from info.xml
-        id: version
-        run: |
-          VERSION=$(xmllint --xpath "string(//info/version)" appinfo/info.xml)
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "Version extracted: $VERSION"
-
-      - name: Create archive
-        run: |
-          tar -czf ../forms.tar.gz .
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # ---------------------------------------------------------
-      # 🔥 Solution 1 : supprimer automatiquement l'ancienne release
+      # 🔢 Read Node/NPM versions
       # ---------------------------------------------------------
-      - name: Delete existing release if present
-        continue-on-error: true
+      - name: Read node & npm versions
+        id: versions
+        uses: skjnldsv/read-package-engines-version-actions@v3
+        with:
+          fallbackNode: '^20'
+          fallbackNpm: '^10'
+
+      # ---------------------------------------------------------
+      # ⚙️ Setup Nextcloud environment + Krankerl
+      # ---------------------------------------------------------
+      - name: Setup Nextcloud environment
+        uses: ChristophWurst/setup-nextcloud@v0.3.2
+        with:
+          node-version: ${{ steps.versions.outputs.nodeVersion }}
+          npm-version: ${{ steps.versions.outputs.npmVersion }}
+          tools: "krankerl"
+
+      # ---------------------------------------------------------
+      # 📦 Install dependencies & build
+      # ---------------------------------------------------------
+      - name: Install dependencies & build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CYPRESS_INSTALL_BINARY: 0
+          PUPPETEER_SKIP_DOWNLOAD: true
         run: |
-          echo "Deleting release v${VERSION} if it exists..."
-          gh release delete "v${VERSION}" -y || true
-          git push --delete origin "v${VERSION}" || true
-      # ---------------------------------------------------------
+          npm ci
+          npm run build --if-present
 
+      # ---------------------------------------------------------
+      # 🗜️ Package app with Krankerl
+      # ---------------------------------------------------------
+      - name: Package app
+        run: krankerl package
+
+      # ---------------------------------------------------------
+      # 🚀 Create GitHub Release & upload tar.gz
+      # ---------------------------------------------------------
       - name: Create GitHub Release
-        env:
+        env: 
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v${VERSION}" \
-            ../forms.tar.gz \
-            --title "Forms v${VERSION}" \
-            --notes "Automatic release for version ${VERSION}"
+          gh release create latest \
+            --title "Latest Release" \
+            --notes "Automated release" \
+            ./build/artifacts/forms.tar.gz
